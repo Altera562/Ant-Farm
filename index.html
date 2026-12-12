@@ -15,11 +15,15 @@ main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
 canvas{touch-action:none;border-radius:6px;box-shadow:0 0 0 6px #146b45}
 button{font:inherit;border:0;border-radius:20px;padding:10px 16px;background:#146b45;color:#fff}
 button[aria-pressed=true]{background:#ffd23f;color:#2a1608}
+.row{display:flex;gap:8px;justify-content:center}.row[hidden]{display:none}
+nav button{padding:10px 12px}
 #hint{text-align:center;min-height:2.4em;margin:6px 0 0}
 </style></head><body>
 <header><h1>Ant Farm</h1><span id="stats"></span><button id="speed">1×</button><button id="reset">New farm</button></header>
 <main><canvas id="c"></canvas></main>
+<div id="jobs" class="row"><button data-j="worker" data-n="Workers" style="border-bottom:4px solid #000">Workers</button><button data-j="digger" data-n="Diggers" style="border-bottom:4px solid #4a90ff">Diggers</button><button data-j="soldier" data-n="Soldiers" style="border-bottom:4px solid #c77dff">Soldiers</button></div>
+<div id="kinds" class="row" hidden><button data-k="Nursery">Nursery</button><button data-k="Pantry">Pantry</button><button data-k="Barracks">Barracks</button></div>
 <p id="hint"></p>
-<nav><button data-m="watch">Watch</button><button data-m="lead">Lead ants</button><button data-m="food">Drop food</button></nav>
+<nav><button data-m="watch">Watch</button><button data-m="lead">Lead ants</button><button data-m="food">Drop food</button><button data-m="build">Build</button></nav>
 <script src="game.js"></script>
 </body></html>
