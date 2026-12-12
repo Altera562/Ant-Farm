@@ -1,190 +1,231 @@
-const W=32,H=44,SKY=6,N=W*H,S=16;
-const cv=document.getElementById('c'),g=cv.getContext('2d');
-cv.width=W*S;cv.height=H*S;
-let grid,food,ants,store,flag=null,mode='watch',speed=1,armed=false;
-const id=(x,y)=>y*W+x;
-const inb=(x,y)=>x>=0&&x<W&&y>=SKY-1&&y<H;
-const near=i=>{const x=i%W,y=i/W|0;return [[x+1,y],[x-1,y],[x,y+1],[x,y-1]].filter(p=>inb(...p)).map(p=>id(...p))};
-const HOME=id(16,20);
-const newAnt=(i,queen,job='worker')=>({i,p:i,carry:false,queen,a:0,job});
-let foes=[],rooms=[],qhp=30,wave=400,time=0,kind='Nursery';
-const startJob=k=>['worker','worker','digger','soldier'][k%4];
+const W=128,H=90,SKY=8,SURF=SKY-1,N=W*H,S=16,KEY='wildants';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const cv=$('#c'),g=cv.getContext('2d');
+const id=(x,y)=>y*W+x,X=i=>i%W,Y=i=>i/W|0,rnd=n=>Math.random()*n|0,pick=a=>a[rnd(a.length)];
+const NB=Array.from({length:N},(_,i)=>{const x=X(i),y=Y(i),n=[];if(y<SURF)return n;if(x>0)n.push(i-1);if(x<W-1)n.push(i+1);if(y>SURF)n.push(i-W);if(y<H-1)n.push(i+W);return n});
+const HP={worker:12,digger:14,soldier:35,queen:250,spider:150};
+const ATK={worker:1,digger:1,soldier:4,queen:2,spider:7};
+const JOB=k=>['worker','worker','digger','soldier'][k%4];
+let grid,food,prog,col,spiders=[],time,speed=1,mode='look',kind='Nursery',armed=false;
+const cam={x:0,y:0,z:1.2};
+const mk=(i,team,job)=>({i,p:i,team,job,hp:HP[job],carry:false,work:false,a:0});
 const cells=r=>{const a=[];for(let y=r.y-1;y<=r.y+1;y++)for(let x=r.x-2;x<=r.x+2;x++)a.push(id(x,y));return a};
-const built=t=>rooms.filter(r=>r.type===t&&cells(r).every(i=>!grid[i]));
+const open=r=>cells(r).every(i=>!grid[i]);
+const count=(c,t)=>c.rooms.filter(r=>r.type===t&&open(r)).length;
+const cap=c=>14+c.rooms.filter(open).length*6+count(c,'Nursery')*6;
+const alive=c=>c.ants[0]?.job==='queen';
+const overlap=(c,x,y)=>c.rooms.some(r=>Math.abs(r.x-x)<6&&Math.abs(r.y-y)<4);
+const mark=(c,i)=>{if(grid[i])c.marks.add(i)};
 
-function fresh(){
-  grid=new Uint8Array(N);food=new Uint8Array(N);store=0;flag=null;rooms=[];foes=[];qhp=30;wave=400;
-  for(let i=SKY*W;i<N;i++)grid[i]=1;
-  for(let y=SKY;y<=20;y++)grid[id(16,y)]=0;
-  for(let x=13;x<=19;x++){grid[id(x,20)]=0;grid[id(x,19)]=0}
-  ants=[newAnt(HOME,true)];
-  for(let k=0;k<12;k++)ants.push(newAnt(HOME,false,startJob(k)));
-  for(let k=0;k<4;k++)drop(3+k*8);
+function colony(team,x){
+  for(let y=SKY;y<=22;y++)grid[id(x,y)]=0;
+  for(let d=-3;d<=3;d++)grid[id(x+d,22)]=grid[id(x+d,21)]=0;
+  const home=id(x,22),c={team,home,store:0,rooms:[],marks:new Set(),flag:null,ants:[mk(home,team,'queen')]};
+  for(let k=0;k<12;k++)c.ants.push(mk(home,team,JOB(k)));
+  return c;
 }
-function drop(x){for(let d=-1;d<=1;d++)if(inb(x+d,SKY-1))food[id(x+d,SKY-1)]=3}
-
-// Distance from the goals to every cell. soil = cost of digging (0 = can't dig)
-function field(goals,soil){
-  const d=new Int32Array(N).fill(1e9),q=[[]];
-  for(const i of goals){d[i]=0;q[0].push(i)}
-  for(let c=0;c<q.length;c++)for(const i of q[c]||[]){
-    if(d[i]!==c)continue;
-    for(const j of near(i)){
-      const cost=grid[i]?soil:1; if(!cost)continue;
-      if(grid[j]&&!soil)continue;
-      if(c+cost<d[j]){d[j]=c+cost;(q[c+cost]||=[]).push(j)}
-    }
-  }
+function drop(x){for(let d=-1;d<=1;d++)food[id(x+d,SURF)]=3}
+function fresh(){
+  grid=new Uint8Array(N).fill(1,SKY*W);food=new Uint8Array(N);prog=new Uint8Array(N);spiders=[];time=0;
+  col=[colony(0,24),colony(1,W-24)];
+  for(let k=0;k<30;k++)drop(1+rnd(W-2));
+  drop(30);drop(W-30);
+}
+function field(goals){
+  const d=new Int32Array(N).fill(1e9),q=[];
+  for(const i of goals){d[i]=0;q.push(i)}
+  for(let h=0;h<q.length;h++){const i=q[h];for(const j of NB[i])if(!grid[j]&&d[j]>d[i]+1){d[j]=d[i]+1;q.push(j)}}
   return d;
 }
-const pick=a=>a[Math.random()*a.length|0];
+const face=(a,j)=>a.a=Math.atan2(Y(j)-Y(a.i),X(j)-X(a.i));
 
 function tick(){
-  if(qhp<=0)return;
   time++;
-  const home=field([HOME,...built('Pantry').map(r=>id(r.x,r.y))],6);
+  const all=[...col[0].ants,...col[1].ants,...spiders],occ={};
+  for(const a of all){a.p=a.i;a.work=false;(occ[a.i]||=[]).push(a)}
+  for(const a of all)for(const j of [a.i,...NB[a.i]]){
+    const e=occ[j]?.find(o=>o.team!==a.team&&o.hp>0);
+    if(e){e.hp-=ATK[a.job]+(a.job==='soldier'&&count(col[a.team],'Barracks')?2:0);face(a,j);a.work=true;break}
+  }
   const goals=[];food.forEach((v,i)=>v&&goals.push(i));
-  const fd=field(goals,0);
-  const fl=flag!==null?field([flag],6):null;
-  const plan=rooms.flatMap(cells).filter(i=>grid[i]);
-  const fr=plan.length?field(plan,6):null;
-  const fe=foes.length?field(foes.map(e=>e.i),0):null;
-  for(const a of ants){
-    a.p=a.i;
-    if(a.queen)continue;
-    const n=near(a.i),open=n.filter(j=>!grid[j]);
-    const down=f=>n.reduce((b,j)=>f[j]<f[b]?j:b,a.i);
-    let to;
-    if(a.job==='soldier'&&fe&&fe[a.i]<1e9)to=down(fe);
-    else if(a.carry)to=down(home);
-    else if(fl&&a.job!=='worker')to=fl[a.i]>2?down(fl):pick(n.filter(j=>fl[j]<=3))??a.i;
-    else if(a.job==='digger'&&fr)to=down(fr);
-    else if(a.job==='worker'&&fd[a.i]<1e9&&Math.random()<.85)to=down(fd);
-    else if(a.job==='soldier'&&home[a.i]>14&&Math.random()<.6)to=down(home);
-    else{
-      const soil=a.job==='digger'?n.filter(j=>grid[j]&&j/W>SKY+1):[];
-      to=soil.length&&Math.random()<.06?pick(soil):pick(open)??down(home);
+  const fd=field(goals),claimed=new Set();
+  for(const c of col){
+    if(!alive(c))continue;
+    for(const i of c.marks)if(!grid[i])c.marks.delete(i);
+    const home=field([c.home,...c.rooms.filter(r=>r.type==='Pantry'&&open(r)).map(r=>id(r.x,r.y))]);
+    const dig=field(c.marks),fl=c.flag===null?null:field([c.flag]);
+    const foe=field(all.filter(o=>o.team!==c.team).map(o=>o.i));
+    for(const a of c.ants){
+      if(a.job==='queen'||a.work)continue;
+      const n=NB[a.i].filter(j=>!grid[j]),down=f=>n.reduce((b,j)=>f[j]<f[b]?j:b,a.i);
+      const idle=()=>home[a.i]>6?down(home):Math.random()<.3?pick(n)??a.i:a.i;
+      let to;
+      if(a.job==='soldier')to=foe[a.i]<16?down(foe):fl?(fl[a.i]>3?down(fl):pick(n)??a.i):idle();
+      else if(a.carry)to=down(home);
+      else if((a.job==='digger'||fd[a.i]>=1e9)&&dig[a.i]<1e9){
+        const t=NB[a.i].find(j=>c.marks.has(j)&&!claimed.has(j));
+        if(t!==undefined){   // 10 ticks = 2 seconds per block at 1x
+          claimed.add(t);face(a,t);a.work=true;
+          if(++prog[t]>=10){grid[t]=0;prog[t]=0;c.marks.delete(t)}
+          continue;
+        }
+        to=dig[a.i]>1?down(dig):idle();
+      }else if(a.job==='worker'&&fd[a.i]<1e9)to=down(fd);
+      else to=idle();
+      if(to!==a.i){face(a,to);a.i=to}
+      if(a.job==='worker'&&!a.carry&&food[a.i]){food[a.i]--;a.carry=true}
+      if(a.carry&&home[a.i]<3){a.carry=false;c.store++}
     }
-    if(to!==a.i){
-      a.a=Math.atan2((to/W|0)-(a.i/W|0),to%W-a.i%W);
-      if(grid[to])grid[to]=0;
-      else a.i=to;
-    }
-    if(a.job==='worker'&&!a.carry&&food[a.i]){food[a.i]--;a.carry=true}
-    if(a.carry&&home[a.i]<3){a.carry=false;store++}
+    if(time%5===0&&c.store>=3&&c.ants.length<=cap(c)){c.store-=3;c.ants.push(mk(c.home,c.team,pick(c.ants.slice(1))?.job||'worker'))}
+    if(c.ants.length<4&&!rnd(50))c.store++;
+    if(time%10===0&&c.ants[0].hp<HP.queen)c.ants[0].hp++;
   }
-  const cost=built('Nursery').length?2:3;
-  if(store>=cost&&ants.length<80){store-=cost;ants.push(newAnt(HOME,false,pick(ants.slice(1))?.job))}
-  if(ants.length<4&&Math.random()<.02)store++;
-  if(Math.random()<.012)drop(1+Math.random()*30|0);
-  fight();
+  for(const s of spiders)if(!s.work&&Math.random()<.4){const j=pick(NB[s.i].filter(j=>!grid[j]));if(j!==undefined){face(s,j);s.i=j}}
+  if(time%600===0&&spiders.length<3)spiders.push(mk(id(45+rnd(38),SURF),2,'spider'));
+  for(const s of spiders)if(s.hp<=0&&Y(s.i)===SURF)drop(Math.min(Math.max(X(s.i),1),W-2));
+  spiders=spiders.filter(s=>s.hp>0);
+  for(const c of col){c.ants=c.ants.filter(a=>a.hp>0);if(!alive(c))c.ants=[]}
+  if(Math.random()<.08)drop(1+rnd(W-2));
+  if(time%20===0)redBrain(col[1]);
 }
-function fight(){
-  if(--wave<=0){
-    wave=350+Math.random()*250|0;
-    const s=id(Math.random()<.5?0:W-1,SKY-1);
-    const add=(type,hp)=>foes.push({i:s,p:s,type,hp,max:hp,a:0});
-    if(Math.random()<.5)add('spider',60);else for(let k=0;k<3;k++)add('red',10);
+// The red kingdom: expands when crowded, raids when strong
+function redBrain(r){
+  if(!alive(r))return;
+  const soldiers=r.ants.filter(a=>a.job==='soldier').length;
+  if(time>1500&&soldiers>=8)r.flag=col[0].home;else if(soldiers<3)r.flag=null;
+  if(r.marks.size||r.ants.length-1<cap(r)-3||r.rooms.length>=16)return;
+  for(let tries=0;tries<20;tries++){
+    const s=pick([{x:X(r.home),y:22},...r.rooms.filter(open)]),side=rnd(2);
+    const x=Math.min(Math.max(side?s.x+(rnd(2)?1:-1)*(8+rnd(5)):s.x,3),W-4);
+    const y=Math.min(Math.max(side?s.y:s.y+5+rnd(4),SKY+3),H-3);
+    if(overlap(r,x,y)||(Math.abs(x-X(r.home))<6&&Math.abs(y-22)<4))continue;
+    for(let k=Math.min(s.x,x);k<=Math.max(s.x,x);k++)mark(r,id(k,s.y));
+    for(let k=Math.min(s.y,y);k<=Math.max(s.y,y);k++)mark(r,id(x,k));
+    const room={x,y,type:pick(['Nursery','Pantry','Barracks'])};
+    r.rooms.push(room);cells(room).forEach(i=>mark(r,i));return;
   }
-  const toQ=field([HOME],0),hit=built('Barracks').length?4:2;
-  for(const e of foes){
-    e.p=e.i;
-    const n=near(e.i).filter(j=>!grid[j]);
-    if(e.type==='red'&&Math.random()<.3)e.i=pick(n)??e.i;
-    else if(e.type==='red'||time%2)e.i=n.reduce((b,j)=>toQ[j]<toQ[b]?j:b,e.i);
-    const close=ants.filter(a=>!a.queen&&Math.abs(a.i%W-e.i%W)+Math.abs((a.i/W|0)-(e.i/W|0))<=1);
-    for(const a of close)e.hp-=a.job==='soldier'?hit:.2;
-    if(close.length&&Math.random()<(e.type==='spider'?.15:.04))ants.splice(ants.indexOf(pick(close)),1);
-    if(toQ[e.i]<3){if(e.type==='red'&&store)store--;else qhp--}
-  }
-  foes=foes.filter(e=>e.hp>0);
-  if(!foes.length&&qhp<30&&time%20===0)qhp++;
 }
 
-const pos=(a,t)=>[((a.p%W)*(1-t)+(a.i%W)*t+.5)*S,((a.p/W|0)*(1-t)+(a.i/W|0)*t+.5)*S];
 function oval(x,y,rx,ry,c){g.fillStyle=c;g.beginPath();g.ellipse(x,y,rx,ry,0,0,7);g.fill()}
+function ant(a,t,now){
+  const x=((X(a.p))*(1-t)+X(a.i)*t+.5)*S,y=(Y(a.p)*(1-t)+Y(a.i)*t+.5)*S;
+  const c=a.team===0?'#160b05':a.team===1?'#c02a1d':'#333';
+  const s=a.job==='queen'||a.job==='spider'?1.9:1,leg=Math.sin(now/60+a.i)*(a.work?3:2);
+  g.save();g.translate(x,y);g.rotate(a.a);g.scale(s,s);g.strokeStyle=c;g.lineWidth=1;g.beginPath();
+  for(const k of a.team===2?[-6,-2,2,6]:[-3,0,3]){g.moveTo(0,0);g.lineTo(k+leg,-5);g.moveTo(0,0);g.lineTo(k-leg,5)}
+  g.stroke();oval(-4,0,3.5,2.8,c);oval(0,0,2,1.8,c);
+  oval(4,0,a.job==='soldier'?3.6:2.6,a.job==='soldier'?3.2:2.4,c);
+  if(a.job==='digger')oval(4,0,1.3,1.3,'#4a90ff');
+  if(a.job==='soldier')oval(4,0,1.5,1.5,'#d9a0ff');
+  if(a.carry)oval(7,0,2.5,2.5,'#7ed957');
+  g.restore();
+}
 function draw(t,now){
-  g.fillStyle='#bfe8ea';g.fillRect(0,0,W*S,SKY*S);
-  for(let i=SKY*W;i<N;i++){
-    const x=i%W*S,y=(i/W|0)*S;
-    g.fillStyle=grid[i]?((i*7919)%13<3?'#cf9750':'#d9a55b'):'#6b4324';
-    g.fillRect(x,y,S,S);
+  const d=devicePixelRatio,z=cam.z,vw=cv.clientWidth/z,vh=cv.clientHeight/z;
+  cam.x=Math.min(Math.max(cam.x,0),W*S-vw);cam.y=Math.min(Math.max(cam.y,0),Math.max(0,H*S-vh));
+  g.setTransform(d*z,0,0,d*z,-cam.x*d*z,-cam.y*d*z);
+  g.fillStyle='#bfe8ea';g.fillRect(cam.x,cam.y,vw,vh);
+  const x0=cam.x/S|0,x1=Math.min(W,(cam.x+vw)/S+1),y0=Math.max(SKY,cam.y/S|0),y1=Math.min(H,(cam.y+vh)/S+1);
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+    const i=id(x,y);
+    g.fillStyle=grid[i]?((i*7919)%13<3?'#8f5f34':'#9c6b3d'):'#3d2414';g.fillRect(x*S,y*S,S,S);
+    if(col[0].marks.has(i)){g.fillStyle='#ffd23f88';g.fillRect(x*S+1,y*S+1,S-2,S-2)}
+    if(grid[i]&&prog[i]){g.fillStyle='#fff';g.fillRect(x*S+2,y*S+12,prog[i]*1.2,2)}
   }
-  g.font='bold 13px sans-serif';g.textAlign='center';g.lineWidth=1;
-  for(const r of rooms){
-    const x=(r.x-2)*S,y=(r.y-1)*S,done=cells(r).every(i=>!grid[i]);
-    g.strokeStyle='#fff';g.setLineDash(done?[]:[6,5]);g.strokeRect(x,y,5*S,3*S);g.setLineDash([]);
-    g.fillStyle='#fff';g.fillText(r.type,x+2.5*S,y+S*1.8);
+  g.fillStyle='#4f8f2a';g.fillRect(cam.x,SKY*S-3,vw,3);
+  g.font='bold 13px sans-serif';g.textAlign='center';g.lineWidth=1.5;
+  for(const c of col)for(const r of c.rooms){
+    g.strokeStyle=c.team?'#ff6b5e':'#fff';g.setLineDash(open(r)?[]:[6,5]);g.strokeRect((r.x-2)*S,(r.y-1)*S,5*S,3*S);g.setLineDash([]);
+    g.fillStyle=g.strokeStyle;g.fillText(r.type,(r.x+.5)*S,(r.y+.8)*S);
   }
-  food.forEach((v,i)=>{if(v)oval((i%W+.5)*S,((i/W|0)+.6)*S,2+v,2+v,'#4f9d2f')});
-  if(flag!==null)oval((flag%W+.5)*S,((flag/W|0)+.5)*S,9,9,'#ffd23f99');
-  for(const a of ants){
-    const [x,y]=pos(a,a.queen?1:t),s=a.queen?1.9:1,leg=Math.sin(now/60+a.i)*2;
-    g.save();g.translate(x,y);g.rotate(a.a);g.scale(s,s);
-    const col={worker:'#1c0f08',digger:'#2456a6',soldier:'#7b2cbf'}[a.job];
-    g.strokeStyle=col;g.beginPath();
-    for(const k of [-3,0,3]){g.moveTo(0,0);g.lineTo(k+leg,-5);g.moveTo(0,0);g.lineTo(k-leg,5)}
-    g.stroke();
-    oval(-4,0,3.5,2.8,col);oval(0,0,2,1.8,col);oval(4,0,a.job==='soldier'?3.6:2.6,a.job==='soldier'?3.2:2.4,col);
-    if(a.carry)oval(7,0,2.5,2.5,'#7ed957');
-    g.restore();
-  }
-  for(const e of foes){
-    const [x,y]=pos(e,t),big=e.type==='spider',c=big?'#222':'#d62828',r=big?8:4;
-    g.strokeStyle=c;g.lineWidth=big?2:1;g.beginPath();
-    for(const k of [-1,-.35,.35,1]){g.moveTo(x,y);g.lineTo(x-r*1.8,y+k*r*1.5);g.moveTo(x,y);g.lineTo(x+r*1.8,y+k*r*1.5)}
-    g.stroke();oval(x,y,r,r*.8,c);
-    g.fillStyle='#ffd23f';g.fillRect(x-8,y-r-6,16*e.hp/e.max,3);
-  }
+  for(let x=x0;x<x1;x++){const v=food[id(x,SURF)];if(v)oval((x+.5)*S,(SURF+.7)*S,2+v,2+v,'#4f9d2f')}
+  if(col[0].flag!==null)oval((X(col[0].flag)+.5)*S,(Y(col[0].flag)+.5)*S,10,10,'#ffd23fbb');
+  for(const a of [...col[0].ants,...col[1].ants,...spiders])ant(a,t,now);
 }
 
-const $=s=>document.querySelector(s);
-const hints={build:'Pick a room, then tap the soil. Diggers carve it. Nursery: cheaper babies. Pantry: extra drop-off. Barracks: stronger soldiers.',watch:'Sit back. The colony digs, gathers and grows on its own.',lead:'Tap to send diggers and soldiers there. Tap the marker to release them.',food:'Tap to drop food on the surface.'};
+const hints={look:'Drag to move around. Pinch to zoom.',dig:'Tap or drag over soil to mark blocks. Diggers remove only those.',erase:'Drag to unmark blocks or cancel a planned room.',room:'Tap soil to plan a room, then dig a path to it. Rooms raise your ant limit.',rally:'Tap an open tunnel or the surface to send soldiers. Tap the flag to recall.'};
 function setMode(m){
-  mode=m;if(m==='watch')flag=null;
-  document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));
-  $('#jobs').hidden=m==='build';$('#kinds').hidden=m!=='build';
+  mode=m;$$('[data-m]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));
+  $('#jobs').hidden=m==='room';$('#kinds').hidden=m!=='room';
 }
-function setKind(k){kind=k;document.querySelectorAll('[data-k]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k))}
-document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>setKind(b.dataset.k));
-document.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{
-  const w=ants.filter(a=>!a.queen&&a.job!==b.dataset.j),n=a=>w.filter(o=>o.job===a.job).length;
-  const a=w.sort((p,q)=>n(q)-n(p))[0];if(a)a.job=b.dataset.j;
+function setKind(k){kind=k;$$('[data-k]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k))}
+$$('[data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+$$('[data-k]').forEach(b=>b.onclick=()=>setKind(b.dataset.k));
+$$('[data-j]').forEach(b=>b.onclick=()=>{
+  const w=col[0].ants.slice(1).filter(a=>a.job!==b.dataset.j),n=a=>w.filter(o=>o.job===a.job).length;
+  const a=w.sort((p,q)=>n(q)-n(p))[0];if(a){a.job=b.dataset.j;a.hp=HP[a.job]}
 });
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
-cv.onpointerdown=e=>{
-  const r=cv.getBoundingClientRect();
-  const x=(e.clientX-r.left)/r.width*W|0,y=(e.clientY-r.top)/r.height*H|0;
-  if(mode==='food')drop(x);
-  if(mode==='build'){
+
+const pts=new Map();let undo=[],last=null;
+function act(e,first){
+  const r=cv.getBoundingClientRect(),me=col[0];
+  const x=Math.floor(((e.clientX-r.left)/cam.z+cam.x)/S),y=Math.floor(((e.clientY-r.top)/cam.z+cam.y)/S);
+  if(x<0||x>=W||y<0||y>=H||!alive(me))return;
+  if(mode==='dig'||mode==='erase'){
+    const [ax,ay]=last||[x,y],n=Math.max(Math.abs(x-ax),Math.abs(y-ay),1);
+    for(let k=0;k<=n;k++){
+      const i=id(Math.round(ax+(x-ax)*k/n),Math.round(ay+(y-ay)*k/n));
+      if(mode==='dig'&&grid[i]&&!me.marks.has(i)){me.marks.add(i);undo.push(()=>me.marks.delete(i))}
+      if(mode==='erase'){
+        if(me.marks.delete(i))undo.push(()=>me.marks.add(i));
+        me.rooms=me.rooms.filter(o=>open(o)||!cells(o).includes(i)||(cells(o).forEach(j=>me.marks.delete(j)),false));
+      }
+    }
+    last=[x,y];
+  }else if(first&&mode==='room'){
     const o={x:Math.min(Math.max(x,2),W-3),y:Math.min(Math.max(y,SKY+1),H-2),type:kind};
-    if(rooms.length<6&&!rooms.some(r=>Math.abs(r.x-o.x)<6&&Math.abs(r.y-o.y)<4))rooms.push(o);
+    if(!overlap(me,o.x,o.y)){
+      const added=cells(o).filter(i=>grid[i]&&!me.marks.has(i));
+      me.rooms.push(o);added.forEach(i=>me.marks.add(i));
+      undo.push(()=>{me.rooms=me.rooms.filter(q=>q!==o);added.forEach(i=>me.marks.delete(i))});
+    }
+  }else if(first&&mode==='rally'){
+    const i=id(x,Math.max(y,SURF)),f=me.flag;
+    if(f!==null&&Math.abs(X(f)-x)<3&&Math.abs(Y(f)-y)<3)me.flag=null;else if(!grid[i])me.flag=i;
   }
-  if(mode==='lead'){const i=id(x,Math.max(y,SKY-1));flag=flag!==null&&Math.abs(flag%W-x)<2&&Math.abs((flag/W|0)-y)<2?null:i}
+}
+cv.onpointerdown=e=>{
+  cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);
+  if(pts.size>1){undo.forEach(f=>f());undo=[];return}
+  undo=[];last=null;act(e,true);
 };
+function span(){const [a,b]=[...pts.values()],r=cv.getBoundingClientRect();return{x:(a[0]+b[0])/2-r.left,y:(a[1]+b[1])/2-r.top,d:Math.hypot(a[0]-b[0],a[1]-b[1])||1}}
+function zoom(x,y,k){const z=Math.min(Math.max(cam.z*k,.4,cv.clientWidth/(W*S)),3);cam.x+=x/cam.z-x/z;cam.y+=y/cam.z-y/z;cam.z=z}
+cv.onpointermove=e=>{
+  const old=pts.get(e.pointerId);if(!old)return;
+  const before=pts.size===2&&span();pts.set(e.pointerId,[e.clientX,e.clientY]);
+  if(before){const s=span();cam.x-=(s.x-before.x)/cam.z;cam.y-=(s.y-before.y)/cam.z;zoom(s.x,s.y,s.d/before.d)}
+  else if(mode==='look'){cam.x-=(e.clientX-old[0])/cam.z;cam.y-=(e.clientY-old[1])/cam.z}
+  else act(e,false);
+};
+cv.onpointerup=cv.onpointercancel=e=>pts.delete(e.pointerId);
+cv.onwheel=e=>{e.preventDefault();zoom(e.offsetX,e.offsetY,e.deltaY<0?1.15:.87)};
+const center=()=>{cam.x=X(col[0].home)*S-cv.clientWidth/cam.z/2;cam.y=22*S-cv.clientHeight/cam.z/2};
+$('#home').onclick=center;
 $('#speed').onclick=e=>{speed=speed===4?1:speed*2;e.target.textContent=speed+'×'};
 $('#reset').onclick=e=>{
-  if(!armed){armed=true;e.target.textContent='Sure?';setTimeout(()=>{armed=false;e.target.textContent='New farm'},2500);return}
-  armed=false;e.target.textContent='New farm';fresh();save();
+  if(!armed){armed=true;e.target.textContent='Sure?';setTimeout(()=>{armed=false;e.target.textContent='New'},2500);return}
+  armed=false;e.target.textContent='New';fresh();center();save();
 };
-function fit(){const m=$('main'),k=Math.min((m.clientWidth-14)/W,(m.clientHeight-14)/H);cv.style.width=W*k+'px';cv.style.height=H*k+'px'}
-function save(){try{localStorage.antfarm=JSON.stringify({grid:[...grid],food:[...food],store,rooms,qhp,jobs:ants.slice(1).map(a=>a.job)})}catch{}}
+function save(){try{localStorage[KEY]=JSON.stringify({time,grid:grid.join(''),food:food.join(''),col:col.map(c=>({...c,marks:[...c.marks],ants:c.ants.map(a=>[a.i,a.job,a.hp,a.carry])}))})}catch{}}
 function load(){
   fresh();
-  try{const s=JSON.parse(localStorage.antfarm);grid.set(s.grid);food.set(s.food);store=s.store;rooms=s.rooms||[];qhp=s.qhp??30;
-    const jobs=s.jobs||Array.from({length:s.n-1},(_,k)=>startJob(k));
-    ants=[newAnt(HOME,true),...jobs.map(job=>newAnt(HOME,false,job))]}catch{}
+  try{const s=JSON.parse(localStorage[KEY]);
+    const next=s.col.map(c=>({...c,marks:new Set(c.marks),ants:c.ants.map(([i,job,hp,carry])=>Object.assign(mk(i,c.team,job),{hp,carry}))}));
+    grid.set([...s.grid].map(Number));food.set([...s.food].map(Number));time=s.time;col=next}catch{}
 }
-let last=0;
+function fit(){cv.width=cv.clientWidth*devicePixelRatio;cv.height=cv.clientHeight*devicePixelRatio}
+let prev=0;
 function loop(now){
-  const step=220/speed;
-  if(now-last>=step){tick();last=now}
-  draw(Math.min((now-last)/step,1),now);
-  $('#stats').textContent=ants.length+' ants, '+store+' food';
-  for(const b of document.querySelectorAll('[data-j]'))b.textContent=b.dataset.n+' '+ants.filter(a=>!a.queen&&a.job===b.dataset.j).length;
-  $('#hint').textContent=qhp<=0?'The queen has fallen. Tap New farm.':foes.length?'Intruders! Queen health '+qhp+'/30':hints[mode];
+  const step=200/speed;
+  if(now-prev>=step){tick();prev=now}
+  draw(Math.min((now-prev)/step,1),now);
+  const [me,red]=col;
+  $('#stats').textContent=`${Math.max(me.ants.length-1,0)}/${cap(me)} ants, ${me.store} food`;
+  for(const b of $$('[data-j]'))b.textContent=b.dataset.n+' '+me.ants.filter(a=>a.job===b.dataset.j).length;
+  $('#hint').textContent=!alive(me)?'Your queen has fallen. Tap New.':!alive(red)?'You conquered the red kingdom!':hints[mode];
   requestAnimationFrame(loop);
 }
-load();setKind(kind);setMode('watch');fit();addEventListener('resize',fit);
+load();setKind(kind);setMode('look');fit();center();addEventListener('resize',fit);
 setInterval(save,5000);requestAnimationFrame(loop);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');

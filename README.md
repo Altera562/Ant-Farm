@@ -1,5 +1,5 @@
-# Ant Farm
-Watch your colony, or lead it.
+# Wild Ants
+Dig out an ant empire and outgrow the red kingdom.
 
 ## Put it online (GitHub Pages)
 1. Create a new public repository.
