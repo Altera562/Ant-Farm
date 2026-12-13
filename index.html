@@ -18,15 +18,16 @@ button[aria-pressed=true]{background:#ffd23f;color:#2a1608}
 .row{display:flex;gap:8px;justify-content:center}.row[hidden]{display:none}
 nav button{padding:10px 12px}
 .world nav,.world #jobs,.world #kinds,.world #home,.raid #jobs,.raid #kinds{display:none}
+main{position:relative}#wb{position:absolute;left:8px;top:8px}#menu{position:absolute;left:8px;top:56px;background:#146b45;border-radius:14px;padding:10px}#menu div{display:flex;gap:8px;align-items:center;margin:4px 0}#menu span{width:110px}#menu button{background:#1f8a5b;width:40px;padding:8px 0}#menu p{margin:4px 0}.world #wb,.world #menu,.raid #wb,.raid #menu{display:none}
 #hint{text-align:center;min-height:2.4em;margin:6px 0 0}
 </style></head><body>
 <header><h1>Wild Ants</h1><span id="stats"></span><button id="home">Home</button><button id="speed">1×</button><button id="reset">New</button></header>
-<main><canvas id="c"></canvas></main>
+<main><canvas id="c"></canvas><button id="wb">Workers</button><div id="menu" hidden></div></main>
+<div id="crew" class="row" hidden style="margin-top:10px"><button id="cut">Cut a piece</button><button id="src">Send gatherers here</button></div>
 <button id="go" style="margin-top:12px;background:#7b4fb5"></button>
-<div id="jobs" class="row"><button data-j="worker" data-n="Workers" style="border-bottom:4px solid #000">Workers</button><button data-j="digger" data-n="Diggers" style="border-bottom:4px solid #4a90ff">Diggers</button><button data-j="soldier" data-n="Soldiers" style="border-bottom:4px solid #c77dff">Soldiers</button></div>
-<div id="kinds" class="row" hidden><button data-k="Nursery">Nursery</button><button data-k="Pantry">Pantry</button><button data-k="Barracks">Barracks</button></div>
+<div id="kinds" class="row" hidden><button data-k="Fungus">Fungus</button><button data-k="Nursery">Nursery</button><button data-k="Barracks">Barracks</button></div>
 <p id="hint"></p>
 <nav><button data-m="look">Look</button><button data-m="dig">Dig</button><button data-m="erase">Erase</button><button data-m="room">Room</button><button data-m="rally">Rally</button></nav>
 <script>addEventListener('error',e=>{document.body.insertAdjacentHTML('afterbegin','<p style="background:#fff;color:#900;padding:8px">Game error: '+(e.message||'a file did not load')+'. Re-upload all files, then refresh.</p>')},true)</script>
-<script src="world.js?v=4"></script><script src="game.js?v=4"></script>
+<script src="world.js?v=6"></script><script src="game.js?v=6"></script>
 </body></html>
